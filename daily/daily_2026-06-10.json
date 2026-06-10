@@ -1,0 +1,12 @@
+{
+  "date": "2026-06-10",
+  "portfolio_value": 134368.88,
+  "trades_today": 5,
+  "positions_open": 5,
+  "system": {
+    "agents": 93,
+    "db_tables": 88,
+    "crons": 47,
+    "training_pairs": 122138
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-06-10T14:28:13Z",
+  "portfolio_value": 134368.88,
+  "cash": 4048.09,
+  "positions": [
+    {
+      "asset": "BTC",
+      "amount": 2.00162837,
+      "price": 62160.96,
+      "usd_value": 124423.14
+    },
+    {
+      "asset": "ETH",
+      "amount": 1.21941936,
+      "price": 1648.31,
+      "usd_value": 2009.98
+    },
+    {
+      "asset": "SOL",
+      "amount": 24.959016,
+      "price": 65.05,
+      "usd_value": 1623.58
+    },
+    {
+      "asset": "AVAX",
+      "amount": 191.362446,
+      "price": 6.56,
+      "usd_value": 1255.34
+    },
+    {
+      "asset": "DOT",
+      "amount": 1061.8371,
+      "price": 0.95,
+      "usd_value": 1008.75
+    }
+  ]
+}

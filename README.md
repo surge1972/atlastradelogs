@@ -1,73 +1,37 @@
-# React + TypeScript + Vite
+# Atlas Intelligence — Live Track Record
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Automated trade logs from Atlas, a Personal AI Trading Intelligence Organization.
 
-Currently, two official plugins are available:
+## What This Repo Contains
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+**No source code.** Only verifiable trading data.
 
-## React Compiler
+| Folder | Contents | Frequency |
+|--------|----------|-----------|
+| `snapshots/` | Hourly portfolio snapshots (value, positions, P&L) | Every hour |
+| `trades/` | All executed trades with entry, exit, fill prices | Daily |
+| `daily/` | Daily performance summary (win rate, P&L, Sharpe) | Daily |
+| `backtests/` | Strategy backtest results on historical data | On demand |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## System Overview
 
-## Expanding the ESLint configuration
+- **93 backend agent modules** powering autonomous decisions
+- **24 cron jobs** running 24/7 (market scanning, trading, analysis)
+- **5 trading strategies** with Darwinian capital allocation
+- **Live on Phemex Testnet** — real order books, real fills
+- **122,138 training pairs** for fine-tuned Qwen 2.5 3B model
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## How It Works
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Atlas scans 26 crypto assets every 15 minutes. When signals align (RSI, SMA crossover, breakout, volume spike, regime detection), it executes trades with:
+- 2% risk per trade
+- 5% stop loss
+- 10% take profit
+- Max 5 concurrent positions
+- Full audit trail on every decision
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+Every trade, every decision, every outcome is logged here. This is Atlas proving itself.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+## Verification
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+All data is generated automatically by server-side cron jobs. No manual editing. Git commit history shows the automated push cadence.

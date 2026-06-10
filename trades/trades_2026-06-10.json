@@ -1,0 +1,41 @@
+{
+  "date": "2026-06-10",
+  "total_trades": 5,
+  "trades": [
+    {
+      "timestamp": "2026-06-10T09:43:59.478219+00:00",
+      "asset": "AVAX/USDT",
+      "side": "buy",
+      "amount": 145.68014611872147,
+      "fill_price": 6.57657
+    },
+    {
+      "timestamp": "2026-06-10T09:35:35.292102+00:00",
+      "asset": "BTC/USDT",
+      "side": "buy",
+      "amount": 0.03261578604044357,
+      "fill_price": 61381.32
+    },
+    {
+      "timestamp": "2026-06-10T09:35:35.391615+00:00",
+      "asset": "ETH/USDT",
+      "side": "buy",
+      "amount": 1.231284475965327,
+      "fill_price": 1625.94432
+    },
+    {
+      "timestamp": "2026-06-10T09:35:35.582469+00:00",
+      "asset": "SOL/USDT",
+      "side": "buy",
+      "amount": 31.080031080031084,
+      "fill_price": 64.41435
+    },
+    {
+      "timestamp": "2026-06-10T09:43:59.300131+00:00",
+      "asset": "ADA/USDT",
+      "side": "buy",
+      "amount": 9800.979362124372,
+      "fill_price": 0.16292176
+    }
+  ]
+}

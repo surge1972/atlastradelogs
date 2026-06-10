@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-06-10T14:28:13Z",
+  "agents": 93,
+  "db_tables": 88,
+  "crons": 47,
+  "training_pairs": 122138,
+  "historical_assets": 26,
+  "backtest_proofs": 54,
+  "exchange": "phemex_testnet",
+  "portfolio_value": 134368.88
+}
