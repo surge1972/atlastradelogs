@@ -1,0 +1,894 @@
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
+
+/* ── palette ── */
+const G = '#22c55e', R = '#ef4444', B = '#1a8fff', A = '#f59e0b'
+const BG = '#070b16', CD = '#0e1626', BD = '#1c2840'
+
+/* ── mock data ── */
+const MOCK_HEATMAP = [
+  { s: 'BTC', c: 2.4, p: 68150 }, { s: 'ETH', c: -1.2, p: 3790 }, { s: 'SOL', c: 5.8, p: 172.30 }, { s: 'BNB', c: 0.9, p: 612 },
+  { s: 'XRP', c: -0.4, p: 0.62 }, { s: 'ADA', c: 3.1, p: 0.48 }, { s: 'AVAX', c: -2.8, p: 38.5 }, { s: 'DOT', c: 1.7, p: 7.4 },
+  { s: 'MATIC', c: -3.5, p: 0.71 }, { s: 'LINK', c: 4.2, p: 16.8 }, { s: 'UNI', c: -0.8, p: 11.2 }, { s: 'ATOM', c: 2.1, p: 9.3 },
+  { s: 'LTC', c: 1.3, p: 84.5 }, { s: 'FIL', c: -4.1, p: 5.8 }, { s: 'NEAR', c: 6.3, p: 7.9 }, { s: 'APT', c: -1.9, p: 9.1 },
+  { s: 'ARB', c: 3.7, p: 1.38 }, { s: 'OP', c: 2.5, p: 2.45 }, { s: 'SUI', c: 8.1, p: 1.82 }, { s: 'SEI', c: -0.3, p: 0.38 },
+  { s: 'TIA', c: 4.8, p: 11.6 }, { s: 'INJ', c: -2.2, p: 24.3 }, { s: 'DOGE', c: 1.1, p: 0.164 }, { s: 'PEPE', c: -5.6, p: 0.0000118 },
+]
+
+const MOCK_POSITIONS = [
+  { asset: 'BTC', dir: 'LONG' as const, entry: 66800, size: 0.5 },
+  { asset: 'ETH', dir: 'SHORT' as const, entry: 3850, size: 4.2 },
+  { asset: 'SOL', dir: 'LONG' as const, entry: 158, size: 28 },
+  { asset: 'ARB', dir: 'SHORT' as const, entry: 1.42, size: 2200 },
+]
+
+const MOCK_WHALES = [
+  { icon: '🐋', text: '2,400 BTC → Coinbase', ago: '12m', bias: 'bearish' as const },
+  { icon: '🐋', text: '45,000 ETH ← Binance', ago: '28m', bias: 'bullish' as const },
+  { icon: '🐋', text: '$18M USDT minted', ago: '1h', bias: 'neutral' as const },
+  { icon: '🐋', text: '890K SOL staked', ago: '2h', bias: 'bullish' as const },
+]
+
+const MOCK_FUNDING = [
+  { asset: 'BTC', rate: 0.012 },
+  { asset: 'ETH', rate: -0.008 },
+  { asset: 'SOL', rate: 0.024 },
+  { asset: 'DOGE', rate: 0.031 },
+  { asset: 'ARB', rate: -0.015 },
+]
+
+const MOCK_ATTENTION = [
+  { dot: R, text: 'SOL funding elevated 0.024% — squeeze risk', urgency: 5 },
+  { dot: A, text: 'BTC approaching $70K resistance', urgency: 4 },
+  { dot: A, text: 'BTC/ETH correlation 0.87 — portfolio risk', urgency: 3 },
+  { dot: G, text: 'SUI breaking out — +8.1% on high volume', urgency: 2 },
+  { dot: G, text: 'ETH funding negative — contrarian long signal', urgency: 1 },
+]
+
+const GAINERS = [
+  { s: 'SUI', c: 8.1 }, { s: 'NEAR', c: 6.3 }, { s: 'SOL', c: 5.8 }, { s: 'TIA', c: 4.8 }, { s: 'LINK', c: 4.2 },
+]
+const LOSERS = [
+  { s: 'PEPE', c: -5.6 }, { s: 'FIL', c: -4.1 }, { s: 'MATIC', c: -3.5 }, { s: 'AVAX', c: -2.8 }, { s: 'INJ', c: -2.2 },
+]
+
+/* ── sparkline generator ── */
+function genSparkline(base: number, volatility: number, points = 20): number[] {
+  const data: number[] = [base]
+  for (let i = 1; i < points; i++) {
+    const prev = data[i - 1]
+    data.push(prev + (Math.random() - 0.48) * volatility)
+  }
+  return data
+}
+
+/* ── helper: jitter a price ── */
+function jitter(price: number, pct = 0.003): number {
+  return price * (1 + (Math.random() - 0.5) * 2 * pct)
+}
+
+/* ── SVG sparkline component ── */
+function Sparkline({ data, color, width = 120, height = 32 }: { data: number[]; color: string; width?: number; height?: number }) {
+  const min = Math.min(...data), max = Math.max(...data)
+  const range = max - min || 1
+  const pts = data.map((v, i) => {
+    const x = (i / (data.length - 1)) * width
+    const y = height - ((v - min) / range) * height
+    return `${x},${y}`
+  }).join(' ')
+  return (
+    <svg width={width} height={height} style={{ display: 'block' }}>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/* ── Sentiment gauge ── */
+function SentimentGauge({ value, mounted }: { value: number; mounted: boolean }) {
+  const displayVal = mounted ? value : 0
+  const angle = -90 + (displayVal / 100) * 180
+  const gaugeColor = value >= 80 ? R : value >= 60 ? G : value >= 40 ? A : value >= 20 ? A : R
+  const label = value >= 75 ? 'EXTREME GREED' : value >= 60 ? 'GREED' : value >= 40 ? 'NEUTRAL' : value >= 25 ? 'FEAR' : 'EXTREME FEAR'
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+      <svg width="140" height="80" viewBox="0 0 140 80">
+        {/* background arc */}
+        <path d="M 10 75 A 60 60 0 0 1 130 75" fill="none" stroke={BD} strokeWidth="8" strokeLinecap="round" />
+        {/* colored arc segments */}
+        <path d="M 10 75 A 60 60 0 0 1 40 22" fill="none" stroke={R} strokeWidth="4" strokeLinecap="round" opacity={0.4} />
+        <path d="M 40 22 A 60 60 0 0 1 70 15" fill="none" stroke={A} strokeWidth="4" strokeLinecap="round" opacity={0.4} />
+        <path d="M 70 15 A 60 60 0 0 1 100 22" fill="none" stroke={G} strokeWidth="4" strokeLinecap="round" opacity={0.4} />
+        <path d="M 100 22 A 60 60 0 0 1 130 75" fill="none" stroke={R} strokeWidth="4" strokeLinecap="round" opacity={0.4} />
+        {/* needle */}
+        <g transform={`rotate(${angle}, 70, 75)`} style={{ transition: 'transform 0.8s cubic-bezier(0.34,1.56,0.64,1)' }}>
+          <line x1="70" y1="75" x2="70" y2="22" stroke={gaugeColor} strokeWidth="2" strokeLinecap="round" />
+          <circle cx="70" cy="75" r="4" fill={gaugeColor} />
+        </g>
+        {/* center value */}
+        <text x="70" y="70" textAnchor="middle" fill="#fff" fontSize="16" fontFamily="JetBrains Mono, monospace" fontWeight="700">{Math.round(displayVal)}</text>
+      </svg>
+      <div style={{ fontSize: 11, color: gaugeColor, fontWeight: 700, letterSpacing: 1, fontFamily: 'JetBrains Mono, monospace' }}>
+        {label}
+      </div>
+      <div style={{ fontSize: 10, color: '#8892a8' }}>Market Sentiment</div>
+    </div>
+  )
+}
+
+/* ── Funding bar ── */
+function FundingBar({ asset, rate, delay, mounted }: { asset: string; rate: number; delay: number; mounted: boolean }) {
+  const isPositive = rate >= 0
+  const elevated = Math.abs(rate) >= 0.02
+  const barWidth = mounted ? Math.min(Math.abs(rate) / 0.04 * 100, 100) : 0
+  const color = elevated ? A : isPositive ? G : R
+
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 8, fontSize: 11,
+      opacity: mounted ? 1 : 0, transition: `opacity 0.3s ease ${delay}ms`
+    }}>
+      <span style={{ width: 36, color: '#8892a8', fontFamily: 'JetBrains Mono, monospace', fontSize: 10 }}>{asset}</span>
+      <div style={{ flex: 1, height: 6, background: BD, borderRadius: 3, position: 'relative', overflow: 'hidden' }}>
+        <div style={{
+          position: 'absolute',
+          top: 0, bottom: 0,
+          ...(isPositive ? { left: '50%' } : { right: '50%' }),
+          width: `${barWidth / 2}%`,
+          background: color,
+          borderRadius: 3,
+          transition: `width 0.6s ease ${delay}ms`,
+        }} />
+      </div>
+      <span style={{ width: 56, textAlign: 'right', fontFamily: 'JetBrains Mono, monospace', fontSize: 10, color }}>
+        {rate >= 0 ? '+' : ''}{rate.toFixed(3)}%
+      </span>
+    </div>
+  )
+}
+
+/* ── Card control buttons ── */
+function CardControls({ onMinimize, onClose }: { onMinimize: () => void; onClose: () => void }) {
+  const btnStyle: React.CSSProperties = {
+    width: 16, height: 16, borderRadius: 4, border: 'none',
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    cursor: 'pointer', fontSize: 10, fontWeight: 700, lineHeight: 1,
+    transition: 'opacity 0.2s',
+  }
+  return (
+    <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 3, opacity: 0.3, zIndex: 2 }}
+      onMouseEnter={e => (e.currentTarget.style.opacity = '1')}
+      onMouseLeave={e => (e.currentTarget.style.opacity = '0.3')}>
+      <button onClick={onMinimize} style={{ ...btnStyle, background: '#f59e0b33', color: '#f59e0b' }} title="Minimize">−</button>
+      <button onClick={onClose} style={{ ...btnStyle, background: '#ef444433', color: '#ef4444' }} title="Close">×</button>
+    </div>
+  )
+}
+
+/* ────────────────────────── MAIN COMPONENT ────────────────────────── */
+export default function OrganismHome() {
+  const navigate = useNavigate()
+  const [mounted, setMounted] = useState(false)
+  const [tick, setTick] = useState(0)
+  const [chatInput, setChatInput] = useState('')
+  const [chartAsset, setChartAsset] = useState('BTCUSDT')
+  const [flashCells, setFlashCells] = useState<Set<number>>(new Set())
+  const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const [minimized, setMinimized] = useState<Set<string>>(new Set())
+
+  const hideCard = (id: string) => setHidden(prev => new Set(prev).add(id))
+  const minCard = (id: string) => setMinimized(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const isMin = (id: string) => minimized.has(id)
+  const isHidden = (id: string) => hidden.has(id)
+  const [whaleHighlight, setWhaleHighlight] = useState(-1)
+
+  // Live prices (jitter on each tick)
+  const [prices, setPrices] = useState({
+    BTC: 68150, ETH: 3790, SOL: 172.30,
+  })
+
+  // Heatmap data with live jitter
+  const [heatmap, setHeatmap] = useState(MOCK_HEATMAP.map(h => ({ ...h })))
+
+  // Sentiment
+  const [sentiment, setSentiment] = useState(62)
+
+  // Positions with live P&L
+  const [positions, setPositions] = useState(MOCK_POSITIONS.map(p => ({ ...p })))
+
+  // Sparkline data
+  const btcSpark = useRef(genSparkline(68150, 200))
+  const ethSpark = useRef(genSparkline(3790, 30))
+  const solSpark = useRef(genSparkline(172.3, 3))
+
+  // Attention items with live re-ranking
+  const [attention, setAttention] = useState(MOCK_ATTENTION.map(a => ({ ...a })))
+
+  // Mount animation
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), 50)
+    return () => clearTimeout(t)
+  }, [])
+
+  // The ONE heartbeat — every 3 seconds
+  useEffect(() => {
+    const iv = setInterval(() => {
+      setTick(t => t + 1)
+
+      // Jitter top prices
+      setPrices(prev => ({
+        BTC: jitter(prev.BTC, 0.002),
+        ETH: jitter(prev.ETH, 0.002),
+        SOL: jitter(prev.SOL, 0.003),
+      }))
+
+      // Jitter heatmap
+      setHeatmap(prev => prev.map(h => ({
+        ...h,
+        c: h.c + (Math.random() - 0.5) * 0.3,
+        p: jitter(h.p, 0.002),
+      })))
+
+      // Flash random 2-3 heatmap cells
+      const flashCount = 2 + Math.floor(Math.random() * 2)
+      const newFlash = new Set<number>()
+      for (let i = 0; i < flashCount; i++) {
+        newFlash.add(Math.floor(Math.random() * 24))
+      }
+      setFlashCells(newFlash)
+      setTimeout(() => setFlashCells(new Set()), 400)
+
+      // Drift sentiment
+      setSentiment(prev => Math.max(20, Math.min(90, prev + (Math.random() - 0.5) * 3)))
+
+      // Update sparklines
+      btcSpark.current = [...btcSpark.current.slice(1), jitter(btcSpark.current[btcSpark.current.length - 1], 0.002)]
+      ethSpark.current = [...ethSpark.current.slice(1), jitter(ethSpark.current[ethSpark.current.length - 1], 0.003)]
+      solSpark.current = [...solSpark.current.slice(1), jitter(solSpark.current[solSpark.current.length - 1], 0.004)]
+
+      // Whale highlight (newest)
+      setWhaleHighlight(0)
+      setTimeout(() => setWhaleHighlight(-1), 600)
+
+      // Shuffle attention urgency slightly
+      setAttention(prev => {
+        const next = prev.map(a => ({ ...a, urgency: a.urgency + (Math.random() - 0.5) * 0.5 }))
+        next.sort((a, b) => b.urgency - a.urgency)
+        return next
+      })
+    }, 3000)
+
+    return () => clearInterval(iv)
+  }, [])
+
+  // Computed position P&L using live heatmap prices
+  const livePositions = useMemo(() => {
+    return positions.map(p => {
+      const hm = heatmap.find(h => h.s === p.asset)
+      const current = hm ? hm.p : p.entry
+      const pnl = p.dir === 'LONG'
+        ? (current - p.entry) * p.size
+        : (p.entry - current) * p.size
+      const pnlPct = p.dir === 'LONG'
+        ? ((current - p.entry) / p.entry) * 100
+        : ((p.entry - current) / p.entry) * 100
+      return { ...p, current, pnl, pnlPct }
+    })
+  }, [heatmap, positions])
+
+  const totalPnl = livePositions.reduce((sum, p) => sum + p.pnl, 0)
+
+  // Computed top bar prices
+  const btcChange = ((prices.BTC - 67340) / 67340 * 100)
+  const ethChange = ((prices.ETH - 3805) / 3805 * 100)
+  const solChange = ((prices.SOL - 162.8) / 162.8 * 100)
+
+  // Computed gainers/losers from live heatmap
+  const sortedTokens = [...heatmap].sort((a, b) => b.c - a.c)
+  const liveGainers = sortedTokens.slice(0, 5)
+  const liveLosers = sortedTokens.slice(-5).reverse()
+
+  const handleChatSubmit = useCallback(() => {
+    if (!chatInput.trim()) return
+    navigate(`/canvas?q=${encodeURIComponent(chatInput.trim())}`)
+  }, [chatInput, navigate])
+
+  /* ── shared cell styles ── */
+  const card = (extra?: React.CSSProperties): React.CSSProperties => ({
+    background: CD, borderRadius: 8, border: 'none', padding: '24px 12px 12px 12px', position: 'relative' as const, ...extra,
+  })
+
+  const Panel = ({ id, children, style }: { id: string; children: React.ReactNode; style?: React.CSSProperties }) => {
+    if (isHidden(id)) return null
+    return (
+      <div style={{ position: 'relative' as const, overflow: 'hidden', maxHeight: isMin(id) ? 28 : 2000, transition: 'max-height 0.3s ease', ...(style || {}) }}>
+        <CardControls onMinimize={() => minCard(id)} onClose={() => hideCard(id)} />
+        {children}
+      </div>
+    )
+  }
+
+  const mono: React.CSSProperties = { fontFamily: 'JetBrains Mono, monospace' }
+  const sans: React.CSSProperties = { fontFamily: 'Inter, system-ui, sans-serif' }
+
+  return (
+    <div style={{
+      width: '100vw', height: '100vh', background: BG, color: '#e2e8f0',
+      display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      ...sans, fontSize: 13,
+    }}>
+      {/* ═══════ TOP BAR ═══════ */}
+      <div style={{
+        height: 40, minHeight: 40, display: 'flex', alignItems: 'center',
+        justifyContent: 'space-between', padding: '0 16px',
+        borderBottom: 'none', background: CD,
+      }}>
+        {/* Left */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontWeight: 800, fontSize: 14, letterSpacing: 2, color: '#fff' }}>ATLAS</span>
+          <span style={{
+            width: 8, height: 8, borderRadius: '50%', background: G,
+            boxShadow: `0 0 6px ${G}`,
+            animation: 'pulse-dot 2s ease-in-out infinite',
+          }} />
+          <span style={{ fontSize: 11, color: '#8892a8' }}>All Systems Active</span>
+        </div>
+        {/* Right — mini tickers */}
+        <div style={{ display: 'flex', gap: 16, ...mono, fontSize: 11 }}>
+          <span>
+            <span style={{ color: '#8892a8' }}>BTC </span>
+            <span style={{ color: '#fff' }}>${prices.BTC.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+            <span style={{ color: btcChange >= 0 ? G : R, marginLeft: 4 }}>{btcChange >= 0 ? '+' : ''}{btcChange.toFixed(1)}%</span>
+          </span>
+          <span>
+            <span style={{ color: '#8892a8' }}>ETH </span>
+            <span style={{ color: '#fff' }}>${prices.ETH.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+            <span style={{ color: ethChange >= 0 ? G : R, marginLeft: 4 }}>{ethChange >= 0 ? '+' : ''}{ethChange.toFixed(1)}%</span>
+          </span>
+          <span>
+            <span style={{ color: '#8892a8' }}>SOL </span>
+            <span style={{ color: '#fff' }}>${prices.SOL.toFixed(1)}</span>
+            <span style={{ color: solChange >= 0 ? G : R, marginLeft: 4 }}>{solChange >= 0 ? '+' : ''}{solChange.toFixed(1)}%</span>
+          </span>
+        </div>
+      </div>
+
+      {/* ═══════ MAIN GRID ═══════ */}
+      <div style={{
+        flex: 1, display: 'grid',
+        gridTemplateColumns: '1fr 1.5fr 1fr',
+        gap: 8, padding: 8, overflow: 'hidden',
+      }}>
+
+        {/* ─── LEFT COLUMN ─── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+
+          {/* BTC Price Card */}
+          <div style={{
+            ...card(), opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(12px)',
+            transition: 'all 0.4s ease 0ms',
+          <div style={{
+            ...card(), opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(12px)',
+            transition: 'all 0.4s ease 0ms',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div>
+                <div style={{ fontSize: 10, color: '#8892a8', marginBottom: 2 }}>BTC / USD</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', ...mono }}>
+                  ${prices.BTC.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                </div>
+                <div style={{ fontSize: 12, color: btcChange >= 0 ? G : R, ...mono }}>
+                  {btcChange >= 0 ? '+' : ''}{btcChange.toFixed(2)}%
+                </div>
+              </div>
+              <Sparkline data={btcSpark.current} color={btcChange >= 0 ? G : R} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 10, color: '#8892a8', ...mono }}>
+              <span>H: $68,500</span><span>L: $67,200</span><span>Vol: $24.8B</span>
+            </div>
+          </div>
+
+          {/* ETH Price Card */}
+          <div style={{
+            ...card(), opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(12px)',
+            transition: 'all 0.4s ease 100ms',
+          <div style={{
+            ...card(), opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(12px)',
+            transition: 'all 0.4s ease 100ms',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div>
+                <div style={{ fontSize: 10, color: '#8892a8', marginBottom: 2 }}>ETH / USD</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', ...mono }}>
+                  ${prices.ETH.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                </div>
+                <div style={{ fontSize: 12, color: ethChange >= 0 ? G : R, ...mono }}>
+                  {ethChange >= 0 ? '+' : ''}{ethChange.toFixed(2)}%
+                </div>
+              </div>
+              <Sparkline data={ethSpark.current} color={ethChange >= 0 ? G : R} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 10, color: '#8892a8', ...mono }}>
+              <span>H: $3,850</span><span>L: $3,720</span><span>Vol: $12.1B</span>
+            </div>
+          </div>
+
+          {/* SOL Price Card */}
+          <div style={{
+            ...card(), opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(12px)',
+            transition: 'all 0.4s ease 200ms',
+          <div style={{
+            ...card(), opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(12px)',
+            transition: 'all 0.4s ease 200ms',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div>
+                <div style={{ fontSize: 10, color: '#8892a8', marginBottom: 2 }}>SOL / USD</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', ...mono }}>
+                  ${prices.SOL.toFixed(2)}
+                </div>
+                <div style={{ fontSize: 12, color: solChange >= 0 ? G : R, ...mono }}>
+                  {solChange >= 0 ? '+' : ''}{solChange.toFixed(2)}%
+                </div>
+              </div>
+              <Sparkline data={solSpark.current} color={solChange >= 0 ? G : R} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 10, color: '#8892a8', ...mono }}>
+              <span>H: $174.80</span><span>L: $165.20</span><span>Vol: $4.2B</span>
+            </div>
+          </div>
+
+          {/* Funding Rates */}
+          <div style={{
+            ...card({ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }),
+            opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 300ms',
+          <div style={{
+            ...card({ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }),
+            opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 300ms',
+          }}>
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 2 }}>
+              Funding Rates
+            </div>
+            {MOCK_FUNDING.map((f, i) => (
+              <FundingBar key={f.asset} asset={f.asset} rate={f.rate} delay={300 + i * 60} mounted={mounted} />
+            ))}
+          </div>
+
+          {/* Open Interest */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 4 }), opacity: mounted ? 1 : 0, transition: 'opacity 0.5s ease 500ms' }}>
+            {!isHidden("oi") && <CardControls onMinimize={() => minCard("oi")} onClose={() => hideCard("oi")} />}
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 2 }}>Open Interest</div>
+            {[
+              { asset: 'BTC', oi: '$18.2B', change: '+3.2%', vol: '$24.8B' },
+              { asset: 'ETH', oi: '$8.4B', change: '-1.1%', vol: '$12.1B' },
+              { asset: 'SOL', oi: '$2.1B', change: '+8.4%', vol: '$4.2B' },
+            ].map((item, i) => (
+              <div key={item.asset} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, ...mono, padding: '3px 0', borderBottom: i < 2 ? `1px solid ${BD}44` : 'none' }}>
+                <span style={{ color: '#e2e8f0', width: 32 }}>{item.asset}</span>
+                <div style={{ flex: 1, height: 4, borderRadius: 2, background: '#1a2438', margin: '0 8px', overflow: 'hidden' }}>
+                  <div style={{ height: '100%', borderRadius: 2, background: `linear-gradient(90deg, ${B}66, ${B})`, width: item.asset === 'BTC' ? '80%' : item.asset === 'ETH' ? '50%' : '20%', transition: 'width 0.5s ease' }} />
+                </div>
+                <span style={{ color: item.change.startsWith('+') ? G : R, width: 44, textAlign: 'right' as const }}>{item.change}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Long/Short Ratio */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 6 }), opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 600ms' }}>
+            {!isHidden("longshort") && <CardControls onMinimize={() => minCard("longshort")} onClose={() => hideCard("longshort")} />}
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1 }}>Long / Short Ratio</div>
+            {[
+              { asset: 'BTC', long: 58, short: 42 },
+              { asset: 'ETH', long: 45, short: 55 },
+              { asset: 'SOL', long: 64, short: 36 },
+            ].map(r => (
+              <div key={r.asset} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10 }}>
+                <span style={{ width: 28, color: '#8892a8', ...mono }}>{r.asset}</span>
+                <div style={{ flex: 1, display: 'flex', height: 10, borderRadius: 3, overflow: 'hidden' }}>
+                  <div style={{ width: r.long + '%', background: G, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ fontSize: 7, color: '#fff', fontWeight: 700 }}>{r.long}%</span>
+                  </div>
+                  <div style={{ width: r.short + '%', background: R, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ fontSize: 7, color: '#fff', fontWeight: 700 }}>{r.short}%</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Yield Opportunities */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 4 }), opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 700ms' }}>
+            {!isHidden("yield") && <CardControls onMinimize={() => minCard("yield")} onClose={() => hideCard("yield")} />}
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 2 }}>Yield Opportunities</div>
+            {[
+              { name: 'SOL Staking', apy: '7.2%', risk: 'Low', color: G },
+              { name: 'ETH Liquid Staking', apy: '4.8%', risk: 'Low', color: G },
+              { name: 'USDC-USDT LP', apy: '12.4%', risk: 'Med', color: A },
+              { name: 'BTC-ETH LP', apy: '18.6%', risk: 'High', color: R },
+            ].map((y, i) => (
+              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, padding: '3px 0', borderBottom: i < 3 ? `1px solid ${BD}33` : 'none' }}>
+                <span style={{ color: '#cbd5e1', flex: 1 }}>{y.name}</span>
+                <span style={{ color: G, fontWeight: 700, ...mono, width: 44, textAlign: 'right' as const }}>{y.apy}</span>
+                <span style={{ fontSize: 8, fontWeight: 700, padding: '1px 4px', borderRadius: 3, marginLeft: 6, background: y.color + '18', color: y.color }}>{y.risk}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Upcoming Events */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 4 }), opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 800ms' }}>
+            {!isHidden("events") && <CardControls onMinimize={() => minCard("events")} onClose={() => hideCard("events")} />}
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 2 }}>Upcoming Events</div>
+            {[
+              { event: 'FOMC Rate Decision', when: 'Tomorrow 2pm', impact: 'HIGH', color: R },
+              { event: 'CPI Data Release', when: 'Wed 8:30am', impact: 'HIGH', color: R },
+              { event: 'ETH ETF Options Launch', when: 'Thu', impact: 'MED', color: A },
+              { event: 'BTC Options Expiry ($8.2B)', when: 'Fri', impact: 'MED', color: A },
+            ].map((e, i) => (
+              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, padding: '3px 0', borderBottom: i < 3 ? `1px solid ${BD}33` : 'none' }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ color: '#cbd5e1' }}>{e.event}</div>
+                  <div style={{ color: '#8892a8', fontSize: 9 }}>{e.when}</div>
+                </div>
+                <span style={{ fontSize: 8, fontWeight: 700, padding: '1px 4px', borderRadius: 3, background: e.color + '18', color: e.color }}>{e.impact}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* ─── CENTER COLUMN ─── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+
+          {/* TradingView Chart */}
+          <div style={{
+            ...card({ flex: 1.2, minHeight: 280, overflow: 'hidden', display: 'flex', flexDirection: 'column' }),
+            opacity: mounted ? 1 : 0,
+          <div style={{
+            ...card({ flex: 1.2, minHeight: 280, overflow: 'hidden', display: 'flex', flexDirection: 'column' }),
+            opacity: mounted ? 1 : 0,
+            transition: 'opacity 0.5s ease 100ms',
+          }}>
+            {/* Asset selector pills */}
+            <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+              {['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'AVAXUSDT', 'LINKUSDT'].map(pair => (
+                <button
+                  key={pair}
+                  onClick={() => setChartAsset(pair)}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: 4,
+                    border: `1px solid ${chartAsset === pair ? B : BD}`,
+                    background: chartAsset === pair ? B + '22' : 'transparent',
+                    color: chartAsset === pair ? B : '#8892a8',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {pair.replace('USDT', '')}
+                </button>
+              ))}
+            </div>
+            <iframe
+              src={`https://s.tradingview.com/widgetembed/?frameElementId=tradingview_chart&symbol=BINANCE:${chartAsset}&interval=60&hidesidetoolbar=0&symboledit=1&saveimage=0&toolbarbg=0e1626&studies=[]&theme=dark&style=1&timezone=exchange&withdateranges=1&studies_overrides={}&overrides={}&enabled_features=[]&disabled_features=[]&locale=en&utm_source=&utm_medium=widget_new&utm_campaign=chart`}
+              style={{
+                width: '100%',
+                flex: 1,
+                border: 'none',
+                borderRadius: 10,
+              }}
+              title="TradingView Chart"
+            />
+          </div>
+
+          {/* Heatmap */}
+          <div style={{ ...card({ flex: 0.8, display: 'flex', flexDirection: 'column' }) }}>
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 8 }}>
+              Market Heatmap — 24h Change
+            </div>
+            <div style={{
+              flex: 1, display: 'grid',
+              gridTemplateColumns: 'repeat(6, 1fr)',
+              gridTemplateRows: 'repeat(4, 1fr)',
+              gap: 3,
+            }}>
+              {heatmap.map((token, idx) => {
+                const row = Math.floor(idx / 6), col = idx % 6
+                const staggerDelay = (row * 6 + col) * 20
+                const intensity = Math.min(Math.abs(token.c) / 8, 1)
+                const bg = token.c >= 0
+                  ? `rgba(34,197,94,${0.08 + intensity * 0.35})`
+                  : `rgba(239,68,68,${0.08 + intensity * 0.35})`
+                const isFlashing = flashCells.has(idx)
+
+                return (
+                  <div key={token.s} style={{
+                    background: bg,
+                    borderRadius: 4,
+                    display: 'flex', flexDirection: 'column',
+                    alignItems: 'center', justifyContent: 'center',
+                    opacity: mounted ? 1 : 0,
+                    transform: mounted ? 'scale(1)' : 'scale(0.7)',
+                    transition: `all 0.3s ease ${staggerDelay}ms`,
+                    boxShadow: isFlashing ? `inset 0 0 12px ${token.c >= 0 ? G : R}` : 'none',
+                    cursor: 'default',
+                  }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: '#fff', ...mono }}>{token.s}</div>
+                    <div style={{
+                      fontSize: 10, fontWeight: 600, ...mono,
+                      color: token.c >= 0 ? G : R,
+                    }}>
+                      {token.c >= 0 ? '+' : ''}{token.c.toFixed(1)}%
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Sentiment + Top Movers row */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, minHeight: 0 }}>
+
+            {/* Sentiment Gauge */}
+            <div style={{
+              ...card({ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }),
+              opacity: mounted ? 1 : 0, transition: 'opacity 0.5s ease 500ms',
+            <div style={{
+              ...card({ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }),
+              opacity: mounted ? 1 : 0, transition: 'opacity 0.5s ease 500ms',
+            }}>
+              <SentimentGauge value={sentiment} mounted={mounted} />
+            </div>
+
+            {/* Top Movers */}
+            <div style={{
+              ...card({ display: 'flex', gap: 8 }),
+              opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 400ms',
+            <div style={{
+              ...card({ display: 'flex', gap: 8 }),
+              opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 400ms',
+            }}>
+              {/* Gainers */}
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 9, color: G, fontWeight: 700, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 6 }}>
+                  Gainers
+                </div>
+                {liveGainers.map((g, i) => (
+                  <div key={g.s} style={{
+                    display: 'flex', justifyContent: 'space-between', fontSize: 11, ...mono,
+                    padding: '2px 0',
+                    opacity: mounted ? 1 : 0, transition: `opacity 0.3s ease ${400 + i * 60}ms`,
+                  }}>
+                    <span style={{ color: '#e2e8f0' }}>{g.s}</span>
+                    <span style={{ color: G }}>+{g.c.toFixed(1)}%</span>
+                  </div>
+                ))}
+              </div>
+              {/* Separator */}
+              <div style={{ width: 1, background: BD }} />
+              {/* Losers */}
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 9, color: R, fontWeight: 700, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 6 }}>
+                  Losers
+                </div>
+                {liveLosers.map((l, i) => (
+                  <div key={l.s} style={{
+                    display: 'flex', justifyContent: 'space-between', fontSize: 11, ...mono,
+                    padding: '2px 0',
+                    opacity: mounted ? 1 : 0, transition: `opacity 0.3s ease ${400 + i * 60}ms`,
+                  }}>
+                    <span style={{ color: '#e2e8f0' }}>{l.s}</span>
+                    <span style={{ color: R }}>{l.c.toFixed(1)}%</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 24h Liquidations */}
+          <div style={{ ...card({ display: 'flex', gap: 12, alignItems: 'center' }), opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 600ms' }}>
+            {!isHidden("liquidations") && <CardControls onMinimize={() => minCard("liquidations")} onClose={() => hideCard("liquidations")} />}
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 6 }}>24h Liquidations</div>
+              <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                <div style={{ flex: 89, height: 14, borderRadius: '4px 0 0 4px', background: `linear-gradient(90deg, ${R}88, ${R})`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 4 }}>
+                  <span style={{ fontSize: 8, color: '#fff', fontWeight: 700, ...mono }}>$89M</span>
+                </div>
+                <div style={{ flex: 53, height: 14, borderRadius: '0 4px 4px 0', background: `linear-gradient(90deg, ${G}, ${G}88)`, display: 'flex', alignItems: 'center', paddingLeft: 4 }}>
+                  <span style={{ fontSize: 8, color: '#fff', fontWeight: 700, ...mono }}>$53M</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 9, color: '#8892a8' }}>
+                <span>Longs Liquidated</span>
+                <span>Shorts Liquidated</span>
+              </div>
+            </div>
+            <div style={{ textAlign: 'center' as const }}>
+              <div style={{ fontSize: 20, fontWeight: 800, color: '#e2e8f0', ...mono }}>$142M</div>
+              <div style={{ fontSize: 9, color: '#8892a8' }}>Total 24h</div>
+            </div>
+          </div>
+        </div>
+
+        {/* ─── RIGHT COLUMN ─── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+
+          {/* Open Positions */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 4 }) }}>
+            {!isHidden("positions") && <CardControls onMinimize={() => minCard("positions")} onClose={() => hideCard("positions")} />}
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 4 }}>
+              Open Positions
+            </div>
+            {livePositions.map((p, i) => (
+              <div key={p.asset} style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                padding: '4px 6px', borderRadius: 4,
+                background: `rgba(${p.pnl >= 0 ? '34,197,94' : '239,68,68'},0.06)`,
+                opacity: mounted ? 1 : 0,
+                transform: mounted ? 'translateX(0)' : 'translateX(20px)',
+                transition: `all 0.3s ease ${500 + i * 50}ms`,
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, ...mono, color: '#fff' }}>{p.asset}</span>
+                  <span style={{
+                    fontSize: 9, fontWeight: 700, padding: '1px 4px', borderRadius: 3,
+                    background: p.dir === 'LONG' ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)',
+                    color: p.dir === 'LONG' ? G : R,
+                  }}>{p.dir}</span>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, ...mono, color: p.pnl >= 0 ? G : R }}>
+                    {p.pnl >= 0 ? '+' : ''}${Math.abs(p.pnl).toFixed(0)}
+                  </div>
+                  <div style={{ fontSize: 9, ...mono, color: p.pnl >= 0 ? G : R, opacity: 0.8 }}>
+                    {p.pnlPct >= 0 ? '+' : ''}{p.pnlPct.toFixed(2)}%
+                  </div>
+                </div>
+              </div>
+            ))}
+            {/* Total */}
+            <div style={{
+              display: 'flex', justifyContent: 'space-between', padding: '6px 6px 0',
+              borderTop: `1px solid ${BD}`, marginTop: 4,
+            }}>
+              <span style={{ fontSize: 10, color: '#8892a8' }}>Total P&L</span>
+              <span style={{ fontSize: 13, fontWeight: 800, ...mono, color: totalPnl >= 0 ? G : R }}>
+                {totalPnl >= 0 ? '+' : ''}${Math.abs(totalPnl).toFixed(0)}
+              </span>
+            </div>
+          </div>
+
+          {/* Atlas Attention */}
+          <div style={{ ...card({ flex: 1, display: 'flex', flexDirection: 'column', gap: 4, overflow: 'hidden' }) }}>
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 4 }}>
+              Atlas Attention
+            </div>
+            {attention.map((item, i) => (
+              <div key={i} style={{
+                display: 'flex', alignItems: 'flex-start', gap: 8, padding: '5px 6px',
+                borderRadius: 4, background: 'rgba(255,255,255,0.02)',
+                opacity: mounted ? 1 : 0,
+                transition: `opacity 0.3s ease ${600 + i * 100}ms`,
+                fontSize: 11, lineHeight: 1.3,
+              }}>
+                <span style={{
+                  width: 6, height: 6, borderRadius: '50%', marginTop: 4, flexShrink: 0,
+                  background: item.dot,
+                  boxShadow: `0 0 4px ${item.dot}`,
+                }} />
+                <span style={{ color: '#cbd5e1' }}>{item.text}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Whale Activity */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 4 }) }}>
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 4 }}>
+              Whale Activity
+            </div>
+            {MOCK_WHALES.map((w, i) => {
+              const biasColor = w.bias === 'bullish' ? G : w.bias === 'bearish' ? R : '#8892a8'
+              return (
+                <div key={i} style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                  padding: '4px 6px', borderRadius: 4, fontSize: 11,
+                  background: whaleHighlight === i ? 'rgba(26,143,255,0.08)' : 'transparent',
+                  transition: 'background 0.3s ease',
+                  opacity: mounted ? 1 : 0,
+                  transform: mounted ? 'translateX(0)' : 'translateX(20px)',
+                  transitionProperty: 'opacity, transform, background',
+                  transitionDuration: '0.3s',
+                  transitionDelay: `${700 + i * 80}ms`,
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span>{w.icon}</span>
+                    <span style={{ color: '#cbd5e1', ...mono, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>
+                      {w.text}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <span style={{ fontSize: 9, color: '#8892a8' }}>{w.ago}</span>
+                    <span style={{
+                      fontSize: 8, fontWeight: 700, padding: '1px 4px', borderRadius: 3,
+                      background: `${biasColor}15`, color: biasColor, textTransform: 'uppercase' as const,
+                    }}>{w.bias}</span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          {/* News / Events */}
+          <div style={{ ...card({ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }), opacity: mounted ? 1 : 0, transition: 'opacity 0.5s ease 800ms' }}>
+            <div style={{ fontSize: 10, color: '#8892a8', fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: 1, marginBottom: 2 }}>Latest News</div>
+            {[
+              { text: 'SEC approves spot ETH ETF options trading', time: '2m', mood: G },
+              { text: 'BTC hash rate hits all-time high 840 EH/s', time: '18m', mood: G },
+              { text: 'Tether mints 1B USDT on Ethereum', time: '45m', mood: A },
+              { text: 'Major exchange reports security incident', time: '1h', mood: R },
+              { text: 'SOL DEX volume surpasses ETH 3rd week', time: '2h', mood: G },
+            ].map((n, i) => (
+              <div key={i} style={{
+                display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10, padding: '3px 0',
+                borderBottom: i < 4 ? `1px solid ${BD}33` : 'none',
+                opacity: mounted ? 1 : 0, transition: `opacity 0.3s ease ${800 + i * 80}ms`,
+              }}>
+                <div style={{ width: 5, height: 5, borderRadius: '50%', background: n.mood, marginTop: 4, flexShrink: 0 }} />
+                <span style={{ color: '#cbd5e1', flex: 1, lineHeight: 1.3 }}>{n.text}</span>
+                <span style={{ color: '#8892a8', fontSize: 9, flexShrink: 0, ...mono }}>{n.time}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ═══════ BOTTOM BAR ═══════ */}
+      <div style={{
+        height: 50, minHeight: 50, display: 'flex', alignItems: 'center',
+        padding: '0 16px', gap: 12,
+        borderTop: 'none', background: CD,
+      }}>
+        <div style={{ flex: 1, position: 'relative' }}>
+          <input
+            value={chatInput}
+            onChange={e => setChatInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && handleChatSubmit()}
+            placeholder="Ask Atlas anything..."
+            style={{
+              width: '100%', height: 34, borderRadius: 8,
+              border: `1px solid ${BD}`, background: BG,
+              color: '#e2e8f0', padding: '0 40px 0 14px',
+              fontSize: 13, outline: 'none',
+              ...sans,
+            }}
+          />
+          <button
+            onClick={handleChatSubmit}
+            style={{
+              position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
+              width: 28, height: 28, borderRadius: 6,
+              background: chatInput.trim() ? B : 'transparent',
+              border: 'none', cursor: chatInput.trim() ? 'pointer' : 'default',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              transition: 'background 0.2s',
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={chatInput.trim() ? '#fff' : '#8892a8'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 12h14M12 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+        <span style={{ fontSize: 10, color: '#8892a854', whiteSpace: 'nowrap' as const }}>
+          Type to open canvas workspace
+        </span>
+      </div>
+
+      {/* ═══════ KEYFRAME ANIMATION ═══════ */}
+      <style>{`
+        @keyframes pulse-dot {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.4; }
+        }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap');
+      `}</style>
+    </div>
+  )
+}
